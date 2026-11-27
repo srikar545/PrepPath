@@ -2,6 +2,7 @@
 package com.preppath.preppath.controller;
 
 import com.preppath.preppath.entity.Topic;
+import com.preppath.preppath.exception.TopicInUseException;
 import com.preppath.preppath.service.TopicService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -64,7 +65,7 @@ public class TopicController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteTopic(@PathVariable Long id) {
+    public ResponseEntity<?> deleteTopic(@PathVariable Long id) {
         if (id <= 0) {
             return ResponseEntity.badRequest().build();
         }
@@ -72,6 +73,9 @@ public class TopicController {
         try {
             topicService.deleteTopic(id);
             return ResponseEntity.noContent().build();
+        } catch (TopicInUseException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", e.getMessage()));
         } catch (RuntimeException e) {
             return ResponseEntity.notFound().build();
         }

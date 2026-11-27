@@ -1,4 +1,4 @@
-package com.preppath.preppath;
+Apackage com.preppath.preppath;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;

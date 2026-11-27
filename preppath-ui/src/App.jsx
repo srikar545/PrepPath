@@ -18,10 +18,15 @@ import {
   Pencil,
   Trash2,
   ChevronLeft,
+  CheckCircle2,
+  XCircle,
+  SkipForward,
+  PlayCircle,
 } from "lucide-react";
 import "./App.css";
 
 const TOPICS_API = "/api/topics";
+const SESSIONS_API = "/api/sessions";
 const questionsApi = (topicId) => `/api/topics/${topicId}/questions`;
 
 function App() {
@@ -39,7 +44,7 @@ function App() {
   const [deletingId, setDeletingId] = useState(null);
 
   // ── Navigation state ─────────────────────────────────────────────────────
-  // 'dashboard' shows the topic grid; 'questions' shows the question manager
+  // pages: 'dashboard' | 'questions' | 'mock-setup' | 'mock-quiz' | 'mock-result'
   const [activePage, setActivePage] = useState("dashboard");
 
   // ── Question state ────────────────────────────────────────────────────────
@@ -59,7 +64,22 @@ function App() {
   const [savingQuestion, setSavingQuestion] = useState(false);
   const [deletingQuestionId, setDeletingQuestionId] = useState(null);
 
-  // ── Topic functions (unchanged from original) ─────────────────────────────
+  // ── Mock test state ───────────────────────────────────────────────────────
+  const [selectedTopicIds, setSelectedTopicIds] = useState([]); // topic picker
+  const [questionCount, setQuestionCount] = useState(10);
+  const [startingTest, setStartingTest] = useState(false);
+
+  // Active quiz state
+  const [sessionId, setSessionId] = useState(null);
+  const [quizQuestions, setQuizQuestions] = useState([]); // QuestionView[]
+  const [quizIndex, setQuizIndex] = useState(0);           // which question we're on
+  const [answers, setAnswers] = useState({});              // { questionId: chosenOption | null }
+  const [submitting, setSubmitting] = useState(false);
+
+  // Result state
+  const [result, setResult] = useState(null); // SessionResultResponse
+
+  // ── Topic functions (unchanged) ───────────────────────────────────────────
   async function loadTopics() {
     setLoading(true);
     setError("");
@@ -153,11 +173,14 @@ function App() {
       const response = await fetch(`${TOPICS_API}/${topic.id}`, {
         method: "DELETE",
       });
-      if (!response.ok) throw new Error(`API returned ${response.status}`);
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || `API returned ${response.status}`);
+      }
       setTopics((current) => current.filter((item) => item.id !== topic.id));
       if (editingTopic?.id === topic.id) resetForm();
-    } catch {
-      setError("Unable to delete the topic. Please try again.");
+    } catch (ex) {
+      setError(ex.message || "Unable to delete the topic. Please try again.");
     } finally {
       setDeletingId(null);
     }
@@ -171,7 +194,7 @@ function App() {
     );
   });
 
-  // ── Question functions ────────────────────────────────────────────────────
+  // ── Question functions (unchanged) ────────────────────────────────────────
   async function openTopicQuestions(topic) {
     setSelectedTopic(topic);
     setActivePage("questions");
@@ -314,17 +337,134 @@ function App() {
     setError("");
   }
 
+  // ── Mock test functions ───────────────────────────────────────────────────
+
+  /** Open the test-setup screen (topic picker). */
+  function openMockSetup() {
+    setSelectedTopicIds([]);  // default: all topics
+    setQuestionCount(10);
+    setError("");
+    setActivePage("mock-setup");
+    setMenuOpen(false);
+  }
+
+  /** Toggle a topic in/out of the selection. */
+  function toggleTopicSelection(id) {
+    setSelectedTopicIds((prev) =>
+      prev.includes(id) ? prev.filter((t) => t !== id) : [...prev, id]
+    );
+  }
+
+  /** Call POST /api/sessions/start to begin a test. */
+  async function startTest() {
+    setStartingTest(true);
+    setError("");
+    try {
+      const body = {
+        topicIds: selectedTopicIds,   // empty = all topics
+        questionCount,
+      };
+      const response = await fetch(`${SESSIONS_API}/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.error || `Server error ${response.status}`);
+      }
+      const data = await response.json();
+      setSessionId(data.sessionId);
+      setQuizQuestions(data.questions);
+      setQuizIndex(0);
+      setAnswers({});
+      setResult(null);
+      setActivePage("mock-quiz");
+    } catch (ex) {
+      setError(ex.message || "Could not start the test. Please try again.");
+    } finally {
+      setStartingTest(false);
+    }
+  }
+
+  /** Record the student's choice for the current question and advance. */
+  function answerQuestion(chosenOption) {
+    const currentQ = quizQuestions[quizIndex];
+    // chosenOption is null when the student clicks Skip
+    setAnswers((prev) => ({ ...prev, [currentQ.id]: chosenOption }));
+    advanceOrSubmit(currentQ.id, chosenOption);
+  }
+
+  /** Move to the next question, or submit if this was the last one. */
+  function advanceOrSubmit(questionId, chosenOption) {
+    const updatedAnswers = { ...answers, [questionId]: chosenOption };
+    if (quizIndex + 1 < quizQuestions.length) {
+      setAnswers(updatedAnswers);
+      setQuizIndex((i) => i + 1);
+    } else {
+      submitTest(updatedAnswers);
+    }
+  }
+
+  /** Call POST /api/sessions/{id}/submit to score the test. */
+  async function submitTest(finalAnswers) {
+    setSubmitting(true);
+    setError("");
+    try {
+      const answerList = quizQuestions.map((q) => ({
+        questionId: q.id,
+        chosenOption: finalAnswers[q.id] ?? null,  // null = skipped
+      }));
+      const response = await fetch(`${SESSIONS_API}/${sessionId}/submit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ answers: answerList }),
+      });
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.error || `Server error ${response.status}`);
+      }
+      const data = await response.json();
+      setResult(data);
+      setActivePage("mock-result");
+    } catch (ex) {
+      setError(ex.message || "Could not submit your answers. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   // ── Nav items ─────────────────────────────────────────────────────────────
   const navItems = [
-    { label: "Dashboard", icon: LayoutDashboard },
-    { label: "My Subjects", icon: BookOpen },
-    { label: "Mock Tests", icon: ClipboardCheck },
-    { label: "Performance", icon: ChartNoAxesColumn },
+    { label: "Dashboard", icon: LayoutDashboard, page: "dashboard" },
+    { label: "My Subjects", icon: BookOpen, page: "subjects" },
+    { label: "Mock Tests", icon: ClipboardCheck, page: "mock-setup" },
+    { label: "Performance", icon: ChartNoAxesColumn, page: "performance" },
   ];
 
-  // Which nav item index is "active"
-  const activeNavIndex =
-    activePage === "questions" ? 1 : 0;
+  // Which nav item is "active"
+  const activeNavPage =
+    activePage === "questions" ? "subjects" :
+    activePage.startsWith("mock") ? "mock-setup" :
+    activePage;
+
+  // ── Breadcrumb label ──────────────────────────────────────────────────────
+  function renderBreadcrumb() {
+    if (activePage === "questions") {
+      return (
+        <>
+          <button className="breadcrumb-link" onClick={goBackToDashboard}>
+            My Subjects
+          </button>
+          <span>/</span> <strong>{selectedTopic?.name}</strong>
+        </>
+      );
+    }
+    if (activePage === "mock-setup") return <strong>Mock Tests</strong>;
+    if (activePage === "mock-quiz") return <strong>Quiz in progress</strong>;
+    if (activePage === "mock-result") return <strong>Test Result</strong>;
+    return <strong>Dashboard</strong>;
+  }
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
@@ -348,22 +488,23 @@ function App() {
         <div className="nav-caption">WORKSPACE</div>
 
         <nav className="nav-list">
-          {navItems.map(({ label, icon: Icon }, index) => (
+          {navItems.map(({ label, icon: Icon, page }) => (
             <button
               key={label}
-              className={`nav-item ${index === activeNavIndex ? "active" : ""}`}
+              className={`nav-item ${activeNavPage === page ? "active" : ""}`}
               onClick={() => {
                 setMenuOpen(false);
-                if (index === 0) {
+                setError("");
+                if (page === "dashboard") {
                   goBackToDashboard();
                   window.scrollTo({ top: 0, behavior: "smooth" });
-                } else if (index === 1) {
-                  if (activePage === "questions") {
-                    goBackToDashboard();
-                  }
-                  document
-                    .getElementById("subjects")
-                    ?.scrollIntoView({ behavior: "smooth" });
+                } else if (page === "subjects") {
+                  goBackToDashboard();
+                  setTimeout(() =>
+                    document.getElementById("subjects")?.scrollIntoView({ behavior: "smooth" }), 100
+                  );
+                } else if (page === "mock-setup") {
+                  openMockSetup();
                 } else {
                   setError(`${label} will be available in a later phase.`);
                 }
@@ -371,9 +512,6 @@ function App() {
             >
               <Icon size={19} />
               <span>{label}</span>
-              {index === 2 && (
-                <span className="nav-badge">Soon</span>
-              )}
             </button>
           ))}
         </nav>
@@ -382,9 +520,7 @@ function App() {
 
         <button
           className="nav-item"
-          onClick={() =>
-            setError("Settings will be added in a later phase.")
-          }
+          onClick={() => setError("Settings will be added in a later phase.")}
         >
           <Settings size={19} />
           <span>Settings</span>
@@ -430,16 +566,7 @@ function App() {
 
           <div className="breadcrumb">
             Workspace <span>/</span>{" "}
-            {activePage === "questions" ? (
-              <>
-                <button className="breadcrumb-link" onClick={goBackToDashboard}>
-                  My Subjects
-                </button>
-                <span>/</span> <strong>{selectedTopic?.name}</strong>
-              </>
-            ) : (
-              <strong>Dashboard</strong>
-            )}
+            {renderBreadcrumb()}
           </div>
 
           <div className="topbar-actions">
@@ -924,6 +1051,237 @@ function App() {
                   ))}
                 </div>
               )}
+            </section>
+          )}
+
+          {/* ══════════════════════════════════════════════════════════════
+              MOCK TEST SETUP PAGE
+          ══════════════════════════════════════════════════════════════ */}
+          {activePage === "mock-setup" && (
+            <section className="mock-setup-page">
+              <div className="qpage-header">
+                <button className="back-button" onClick={goBackToDashboard}>
+                  <ChevronLeft size={16} />
+                  Back to dashboard
+                </button>
+                <div className="qpage-title">
+                  <div className="topic-symbol">
+                    <ClipboardCheck size={21} />
+                  </div>
+                  <div>
+                    <h2>Start a Mock Test</h2>
+                    <p>Pick topics and question count, then begin.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mock-setup-body">
+                {/* Topic picker */}
+                <div className="mock-section">
+                  <h3>Select topics</h3>
+                  <p className="mock-hint">
+                    Leave all unchecked to draw from every topic.
+                  </p>
+                  {loading ? (
+                    <p>Loading topics…</p>
+                  ) : (
+                    <div className="topic-picker-grid">
+                      {topics.map((topic) => (
+                        <label
+                          key={topic.id}
+                          className={`topic-picker-card ${selectedTopicIds.includes(topic.id) ? "selected" : ""}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedTopicIds.includes(topic.id)}
+                            onChange={() => toggleTopicSelection(topic.id)}
+                          />
+                          <BookOpen size={16} />
+                          <span>{topic.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Question count slider */}
+                <div className="mock-section">
+                  <h3>Number of questions: <strong>{questionCount}</strong></h3>
+                  <input
+                    type="range"
+                    min={5}
+                    max={20}
+                    value={questionCount}
+                    onChange={(e) => setQuestionCount(Number(e.target.value))}
+                    className="mock-slider"
+                  />
+                  <div className="mock-slider-labels">
+                    <span>5</span><span>20</span>
+                  </div>
+                </div>
+
+                <button
+                  className="primary-button mock-start-btn"
+                  onClick={startTest}
+                  disabled={startingTest}
+                >
+                  <PlayCircle size={19} />
+                  {startingTest ? "Starting…" : "Begin test"}
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* ══════════════════════════════════════════════════════════════
+              MOCK TEST QUIZ PAGE  (one question at a time)
+          ══════════════════════════════════════════════════════════════ */}
+          {activePage === "mock-quiz" && quizQuestions.length > 0 && (
+            <section className="mock-quiz-page">
+              {/* Progress bar */}
+              <div className="quiz-progress-bar-wrap">
+                <div
+                  className="quiz-progress-bar-fill"
+                  style={{ width: `${((quizIndex) / quizQuestions.length) * 100}%` }}
+                />
+              </div>
+              <div className="quiz-progress-label">
+                Question {quizIndex + 1} of {quizQuestions.length}
+                <span className="quiz-topic-tag">{quizQuestions[quizIndex].topicName}</span>
+                <span className={`difficulty-badge ${quizQuestions[quizIndex].difficulty}`}>
+                  {quizQuestions[quizIndex].difficulty.charAt(0).toUpperCase() +
+                    quizQuestions[quizIndex].difficulty.slice(1)}
+                </span>
+              </div>
+
+              {/* Question card */}
+              <div className="quiz-card">
+                <p className="quiz-question-text">{quizQuestions[quizIndex].text}</p>
+
+                <div className="quiz-options">
+                  {["A", "B", "C", "D"].map((letter) => (
+                    <button
+                      key={letter}
+                      className="quiz-option-btn"
+                      onClick={() => answerQuestion(letter)}
+                      disabled={submitting}
+                    >
+                      <span className="quiz-option-letter">{letter}</span>
+                      <span>{quizQuestions[quizIndex][`option${letter}`]}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  className="secondary-button quiz-skip-btn"
+                  onClick={() => answerQuestion(null)}
+                  disabled={submitting}
+                >
+                  <SkipForward size={15} />
+                  Skip
+                </button>
+              </div>
+
+              {submitting && (
+                <p className="quiz-submitting">Submitting your answers…</p>
+              )}
+            </section>
+          )}
+
+          {/* ══════════════════════════════════════════════════════════════
+              MOCK TEST RESULT PAGE
+          ══════════════════════════════════════════════════════════════ */}
+          {activePage === "mock-result" && result && (
+            <section className="mock-result-page">
+              {/* Score card */}
+              <div className="result-score-card">
+                <div className="result-score-circle">
+                  <span className="result-score-num">{result.score}</span>
+                  <span className="result-score-denom">/ {result.total}</span>
+                </div>
+                <div className="result-score-info">
+                  <h2>Test Complete!</h2>
+                  <p>
+                    You scored <strong>{result.score}</strong> out of{" "}
+                    <strong>{result.total}</strong> (
+                    {Math.round((result.score / result.total) * 100)}%)
+                  </p>
+                  <div className="result-actions">
+                    <button
+                      className="primary-button"
+                      onClick={openMockSetup}
+                    >
+                      <PlayCircle size={17} />
+                      Take another test
+                    </button>
+                    <button
+                      className="secondary-button"
+                      onClick={goBackToDashboard}
+                    >
+                      Back to dashboard
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-question review */}
+              <div className="result-review-heading">
+                <h3>Question review</h3>
+              </div>
+              <div className="result-review-list">
+                {result.results.map((item, idx) => (
+                  <article
+                    key={item.questionId}
+                    className={`result-item ${item.correct ? "correct" : "incorrect"}`}
+                  >
+                    <div className="result-item-header">
+                      <span className="question-number">Q{idx + 1}</span>
+                      {item.correct ? (
+                        <span className="result-badge correct">
+                          <CheckCircle2 size={14} /> Correct
+                        </span>
+                      ) : item.chosenOption === null ? (
+                        <span className="result-badge skipped">
+                          <SkipForward size={14} /> Skipped
+                        </span>
+                      ) : (
+                        <span className="result-badge wrong">
+                          <XCircle size={14} /> Wrong
+                        </span>
+                      )}
+                      <span className="quiz-topic-tag">{item.topicName}</span>
+                    </div>
+
+                    <p className="quiz-question-text">{item.questionText}</p>
+
+                    <div className="result-options">
+                      {["A", "B", "C", "D"].map((letter) => {
+                        const isCorrect = letter === item.correctOption;
+                        const isChosen = letter === item.chosenOption;
+                        return (
+                          <div
+                            key={letter}
+                            className={`result-option
+                              ${isCorrect ? " result-option-correct" : ""}
+                              ${isChosen && !isCorrect ? " result-option-wrong" : ""}
+                            `}
+                          >
+                            <span className="quiz-option-letter">{letter}</span>
+                            <span>{item[`option${letter}`]}</span>
+                            {isCorrect && <CheckCircle2 size={14} className="result-check" />}
+                            {isChosen && !isCorrect && <XCircle size={14} className="result-x" />}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {item.explanation && (
+                      <div className="result-explanation">
+                        <strong>Explanation:</strong> {item.explanation}
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
             </section>
           )}
 
