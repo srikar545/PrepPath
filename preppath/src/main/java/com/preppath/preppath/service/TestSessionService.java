@@ -4,6 +4,7 @@ import com.preppath.preppath.dto.QuestionView;
 import com.preppath.preppath.dto.SessionResultResponse;
 import com.preppath.preppath.dto.SessionResultResponse.AttemptResult;
 import com.preppath.preppath.dto.SessionStartResponse;
+import com.preppath.preppath.dto.SessionSummaryResponse;
 import com.preppath.preppath.dto.StartSessionRequest;
 import com.preppath.preppath.dto.SubmitSessionRequest;
 import com.preppath.preppath.entity.Attempt;
@@ -24,8 +25,10 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class TestSessionService {
@@ -33,6 +36,7 @@ public class TestSessionService {
     private final TestSessionRepository sessionRepo;
     private final AttemptRepository attemptRepo;
     private final QuestionRepository questionRepo;
+    private final AdaptiveQuestionSelector adaptiveSelector;
 
     // Default question count read from application.properties.
     // Set app.test.question-count=10 there; can be overridden without code changes.
@@ -41,10 +45,12 @@ public class TestSessionService {
 
     public TestSessionService(TestSessionRepository sessionRepo,
                               AttemptRepository attemptRepo,
-                              QuestionRepository questionRepo) {
+                              QuestionRepository questionRepo,
+                              AdaptiveQuestionSelector adaptiveSelector) {
         this.sessionRepo = sessionRepo;
         this.attemptRepo = attemptRepo;
         this.questionRepo = questionRepo;
+        this.adaptiveSelector = adaptiveSelector;
     }
 
     // -----------------------------------------------------------------------
@@ -74,9 +80,10 @@ public class TestSessionService {
             throw new NoQuestionsException("No questions found for the selected topics.");
         }
 
-        // Shuffle and take the first `count` questions.
-        Collections.shuffle(pool);
-        List<Question> selected = pool.subList(0, Math.min(count, pool.size()));
+        // Select questions adaptively: weight toward weak topics and avoid recently correct ones.
+        List<Attempt> finishedAttempts = attemptRepo
+                .findBySessionStatusWithDetails(SessionStatus.FINISHED);
+        List<Question> selected = adaptiveSelector.selectQuestions(pool, finishedAttempts, count);
 
         // Persist the session.
         TestSession session = new TestSession();
@@ -185,6 +192,53 @@ public class TestSessionService {
         response.setTotal(session.getTotalQuestions());
         response.setResults(results);
         return response;
+    }
+
+    // -----------------------------------------------------------------------
+    // Session history
+    // -----------------------------------------------------------------------
+
+    @Transactional(readOnly = true)
+    public List<SessionSummaryResponse> getSessionHistory() {
+        List<TestSession> sessions = sessionRepo.findAllByOrderByStartedAtDesc();
+        if (sessions.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<Long> sessionIds = sessions.stream().map(TestSession::getId).toList();
+        List<Attempt> attempts = attemptRepo.findBySessionIdInWithTopic(sessionIds);
+
+        // Preserve order of distinct topic names encountered in each session.
+        Map<Long, Set<String>> topicsBySessionId = new HashMap<>();
+        for (Attempt attempt : attempts) {
+            topicsBySessionId
+                    .computeIfAbsent(attempt.getSession().getId(), id -> new LinkedHashSet<>())
+                    .add(attempt.getQuestion().getTopic().getName());
+        }
+
+        List<SessionSummaryResponse> summaries = new ArrayList<>(sessions.size());
+        for (TestSession session : sessions) {
+            SessionSummaryResponse summary = new SessionSummaryResponse();
+            summary.setSessionId(session.getId());
+            summary.setStartedAt(session.getStartedAt());
+            summary.setFinishedAt(session.getFinishedAt());
+            summary.setStatus(session.getStatus());
+            summary.setTotalQuestions(session.getTotalQuestions());
+            summary.setScore(session.getScore());
+
+            if (session.getStatus() == SessionStatus.FINISHED
+                    && session.getScore() != null
+                    && session.getTotalQuestions() > 0) {
+                double raw = (session.getScore() * 100.0) / session.getTotalQuestions();
+                summary.setAccuracy(Math.round(raw * 10.0) / 10.0);
+            }
+
+            Set<String> topicNames = topicsBySessionId.getOrDefault(session.getId(), Collections.emptySet());
+            summary.setTopics(new ArrayList<>(topicNames));
+            summaries.add(summary);
+        }
+
+        return summaries;
     }
 
     // -----------------------------------------------------------------------

@@ -27,6 +27,7 @@ import "./App.css";
 
 const TOPICS_API = "/api/topics";
 const SESSIONS_API = "/api/sessions";
+const STATS_TOPICS_API = "/api/stats/topics";
 const questionsApi = (topicId) => `/api/topics/${topicId}/questions`;
 
 function App() {
@@ -79,6 +80,11 @@ function App() {
   // Result state
   const [result, setResult] = useState(null); // SessionResultResponse
 
+  // Analytics & history state (Phase 3)
+  const [topicStats, setTopicStats] = useState([]);
+  const [sessions, setSessions] = useState([]);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+
   // ── Topic functions (unchanged) ───────────────────────────────────────────
   async function loadTopics() {
     setLoading(true);
@@ -95,8 +101,31 @@ function App() {
     }
   }
 
+  async function loadAnalytics() {
+    setAnalyticsLoading(true);
+    try {
+      const [statsRes, sessionsRes] = await Promise.all([
+        fetch(STATS_TOPICS_API),
+        fetch(SESSIONS_API),
+      ]);
+      if (statsRes.ok) {
+        const statsData = await statsRes.json();
+        setTopicStats(Array.isArray(statsData) ? statsData : []);
+      }
+      if (sessionsRes.ok) {
+        const sessionsData = await sessionsRes.json();
+        setSessions(Array.isArray(sessionsData) ? sessionsData : []);
+      }
+    } catch {
+      // Non-blocking: topic loading handles primary backend connectivity errors.
+    } finally {
+      setAnalyticsLoading(false);
+    }
+  }
+
   useEffect(() => {
     loadTopics();
+    loadAnalytics();
   }, []);
 
   function resetForm() {
@@ -343,8 +372,8 @@ function App() {
   // ── Mock test functions ───────────────────────────────────────────────────
 
   /** Open the test-setup screen (topic picker). */
-  function openMockSetup() {
-    setSelectedTopicIds([]);  // default: all topics
+  function openMockSetup(preselectedTopicIds = []) {
+    setSelectedTopicIds(Array.isArray(preselectedTopicIds) ? preselectedTopicIds : []);
     setQuestionCount(10);
     setError("");
     setActivePage("mock-setup");
@@ -430,11 +459,50 @@ function App() {
       const data = await response.json();
       setResult(data);
       setActivePage("mock-result");
+      // Refresh dashboard stats, topic accuracy, and session history after submitting.
+      loadAnalytics();
     } catch (ex) {
       setError(ex.message || "Could not submit your answers. Please try again.");
     } finally {
       setSubmitting(false);
     }
+  }
+
+  // ── Derived analytics values (Phase 3) ───────────────────────────────────
+  const finishedSessions = sessions.filter((s) => s.status === "FINISHED");
+  const testsTaken = finishedSessions.length;
+  const avgScore = testsTaken === 0
+    ? null
+    : Math.round(
+        finishedSessions.reduce(
+          (sum, s) => sum + (s.totalQuestions > 0 ? ((s.score ?? 0) / s.totalQuestions) * 100 : 0),
+          0
+        ) / testsTaken
+      );
+  const attemptedTopics = topicStats.filter((t) => t.attempted > 0);
+  const weakTopics = attemptedTopics.filter((t) => t.accuracy !== null && t.accuracy < 60);
+  const weakestTopic = attemptedTopics[0] || null;
+  const topicAccuracyMap = Object.fromEntries(
+    topicStats.map((stat) => [stat.topicId, stat])
+  );
+
+  function formatSessionDate(isoString) {
+    if (!isoString) return "—";
+    const parsed = new Date(isoString);
+    if (Number.isNaN(parsed.getTime())) return isoString;
+    return parsed.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function accuracyTier(accuracy) {
+    if (accuracy === null || accuracy === undefined) return "unseen";
+    if (accuracy < 60) return "weak";
+    if (accuracy < 80) return "developing";
+    return "strong";
   }
 
   // ── Nav items ─────────────────────────────────────────────────────────────
@@ -466,6 +534,7 @@ function App() {
     if (activePage === "mock-setup") return <strong>Mock Tests</strong>;
     if (activePage === "mock-quiz") return <strong>Quiz in progress</strong>;
     if (activePage === "mock-result") return <strong>Test Result</strong>;
+    if (activePage === "performance") return <strong>Performance</strong>;
     return <strong>Dashboard</strong>;
   }
 
@@ -508,6 +577,10 @@ function App() {
                   );
                 } else if (page === "mock-setup") {
                   openMockSetup();
+                } else if (page === "performance") {
+                  setSelectedTopic(null);
+                  setActivePage("performance");
+                  loadAnalytics();
                 } else {
                   setError(`${label} will be available in a later phase.`);
                 }
@@ -643,37 +716,161 @@ function App() {
 
                 <article className="stat-card">
                   <div className="stat-top">
-                    <span>Study sessions</span>
+                    <span>Tests taken</span>
                     <div className="stat-icon purple">
                       <Clock3 size={19} />
                     </div>
                   </div>
-                  <div className="stat-value">0</div>
-                  <div className="stat-foot">Sessions recorded so far</div>
+                  <div className="stat-value">{testsTaken}</div>
+                  <div className="stat-foot">
+                    {testsTaken === 0
+                      ? "No completed tests yet"
+                      : `${testsTaken} completed ${testsTaken === 1 ? "session" : "sessions"}`}
+                  </div>
                 </article>
 
                 <article className="stat-card">
                   <div className="stat-top">
-                    <span>Test accuracy</span>
+                    <span>Average score</span>
                     <div className="stat-icon green">
                       <Target size={19} />
                     </div>
                   </div>
-                  <div className="stat-value">—</div>
-                  <div className="stat-foot">Available after your first test</div>
+                  <div className="stat-value">
+                    {avgScore === null ? "—" : `${avgScore}%`}
+                  </div>
+                  <div className="stat-foot">
+                    {avgScore === null
+                      ? "Available after your first test"
+                      : `Across ${testsTaken} finished ${testsTaken === 1 ? "test" : "tests"}`}
+                  </div>
                 </article>
 
                 <article className="stat-card">
                   <div className="stat-top">
-                    <span>Study streak</span>
+                    <span>Weakest topic</span>
                     <div className="stat-icon orange">
                       <Flame size={19} />
                     </div>
                   </div>
-                  <div className="stat-value">0 days</div>
-                  <div className="stat-foot">Start building your routine</div>
+                  <div className="stat-value">
+                    {weakestTopic ? `${Math.round(weakestTopic.accuracy)}%` : "—"}
+                  </div>
+                  <div className="stat-foot">
+                    {weakestTopic
+                      ? `${weakestTopic.topicName} (${weakestTopic.correct}/${weakestTopic.attempted})`
+                      : "Complete a test to find weak areas"}
+                  </div>
                 </article>
               </section>
+
+              {(attemptedTopics.length > 0 || sessions.length > 0) && (
+                <section className="analytics-grid">
+                  <article className="analytics-card">
+                    <div className="analytics-card-head">
+                      <div>
+                        <h3>Weakest topics</h3>
+                        <p>Topics below 60% accuracy get extra weight in adaptive tests.</p>
+                      </div>
+                      {weakTopics.length > 0 && (
+                        <button
+                          type="button"
+                          className="primary-button"
+                          onClick={() => openMockSetup(weakTopics.map((t) => t.topicId))}
+                        >
+                          <PlayCircle size={15} />
+                          Practice weak
+                        </button>
+                      )}
+                    </div>
+
+                    {attemptedTopics.length === 0 ? (
+                      <p className="analytics-empty">
+                        Take a mock test to measure topic accuracy.
+                      </p>
+                    ) : (
+                      <div className="topic-accuracy-list">
+                        {attemptedTopics.slice(0, 5).map((stat) => {
+                          const tier = accuracyTier(stat.accuracy);
+                          return (
+                            <div className="topic-accuracy-row" key={stat.topicId}>
+                              <div className="topic-accuracy-meta">
+                                <span className="topic-accuracy-name">{stat.topicName}</span>
+                                <span className="topic-accuracy-nums">
+                                  {stat.correct}/{stat.attempted} ({Math.round(stat.accuracy)}%)
+                                  <span className={`tier-pill ${tier}`}>
+                                    {tier === "weak" ? "Weak" : tier === "developing" ? "Developing" : "Strong"}
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="accuracy-bar-track">
+                                <div
+                                  className={`accuracy-bar-fill ${tier}`}
+                                  style={{ width: `${Math.min(100, Math.round(stat.accuracy))}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </article>
+
+                  <article className="analytics-card">
+                    <div className="analytics-card-head">
+                      <div>
+                        <h3>Session history</h3>
+                        <p>Your most recent mock test attempts.</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => {
+                          setSelectedTopic(null);
+                          setActivePage("performance");
+                        }}
+                      >
+                        View all
+                      </button>
+                    </div>
+
+                    {sessions.length === 0 ? (
+                      <p className="analytics-empty">
+                        No sessions recorded yet. Start a mock test to see history here.
+                      </p>
+                    ) : (
+                      <div className="session-history-list">
+                        {sessions.slice(0, 5).map((session) => (
+                          <div className="session-history-row" key={session.sessionId}>
+                            <div className="session-history-main">
+                              <strong>
+                                {session.topics && session.topics.length > 0
+                                  ? session.topics.join(", ")
+                                  : "Mock Test"}
+                              </strong>
+                              <span>{formatSessionDate(session.startedAt)}</span>
+                            </div>
+                            <div className="session-history-score">
+                              {session.status === "FINISHED" ? (
+                                <>
+                                  <strong>
+                                    {session.score}/{session.totalQuestions}
+                                  </strong>
+                                  <span className={`tier-pill ${accuracyTier(session.accuracy)}`}>
+                                    {Math.round(session.accuracy ?? 0)}%
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="tier-pill unseen">In progress</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                </section>
+              )}
 
               <section className="section-block" id="subjects">
                 <div className="section-heading">
@@ -1080,29 +1277,38 @@ function App() {
 
               <div className="mock-setup-body">
                 {/* Topic picker */}
-                <div className="mock-section">
+                  <div className="mock-section">
                   <h3>Select topics</h3>
                   <p className="mock-hint">
-                    Leave all unchecked to draw from every topic.
+                    Leave all unchecked to draw from every topic. Adaptive mode automatically gives more questions to topics below 60% accuracy and avoids recently answered ones.
                   </p>
                   {loading ? (
                     <p>Loading topics…</p>
                   ) : (
                     <div className="topic-picker-grid">
-                      {topics.map((topic) => (
-                        <label
-                          key={topic.id}
-                          className={`topic-picker-card ${selectedTopicIds.includes(topic.id) ? "selected" : ""}`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selectedTopicIds.includes(topic.id)}
-                            onChange={() => toggleTopicSelection(topic.id)}
-                          />
-                          <BookOpen size={16} />
-                          <span>{topic.name}</span>
-                        </label>
-                      ))}
+                      {topics.map((topic) => {
+                        const stat = topicAccuracyMap[topic.id];
+                        const hasStats = stat && stat.attempted > 0;
+                        return (
+                          <label
+                            key={topic.id}
+                            className={`topic-picker-card ${selectedTopicIds.includes(topic.id) ? "selected" : ""}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedTopicIds.includes(topic.id)}
+                              onChange={() => toggleTopicSelection(topic.id)}
+                            />
+                            <BookOpen size={16} />
+                            <span>{topic.name}</span>
+                            {hasStats && (
+                              <span className={`tier-pill ${accuracyTier(stat.accuracy)}`}>
+                                {Math.round(stat.accuracy)}%
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1285,6 +1491,135 @@ function App() {
                   </article>
                 ))}
               </div>
+            </section>
+          )}
+
+          {/* ══════════════════════════════════════════════════════════════
+              PERFORMANCE & SESSION HISTORY PAGE
+          ══════════════════════════════════════════════════════════════ */}
+          {activePage === "performance" && (
+            <section className="performance-page">
+              <div className="qpage-header">
+                <button className="back-button" onClick={goBackToDashboard}>
+                  <ChevronLeft size={16} />
+                  Back to dashboard
+                </button>
+                <div className="qpage-title">
+                  <div className="topic-symbol">
+                    <ChartNoAxesColumn size={21} />
+                  </div>
+                  <div>
+                    <h2>Performance &amp; Adaptive Insights</h2>
+                    <p>Per-topic accuracy and complete mock test history.</p>
+                  </div>
+                </div>
+                <button
+                  className="primary-button"
+                  onClick={() =>
+                    openMockSetup(weakTopics.map((t) => t.topicId))
+                  }
+                >
+                  <PlayCircle size={17} />
+                  {weakTopics.length > 0 ? "Practice weak topics" : "Start mock test"}
+                </button>
+              </div>
+
+              {analyticsLoading ? (
+                <div className="empty-state">Loading performance data…</div>
+              ) : (
+                <div className="analytics-grid">
+                  <article className="analytics-card">
+                    <div className="analytics-card-head">
+                      <div>
+                        <h3>Topic accuracy</h3>
+                        <p>Accuracy is calculated as correct / answered (excluding skipped).</p>
+                      </div>
+                    </div>
+                    {topicStats.length === 0 ? (
+                      <p className="analytics-empty">No topics available yet.</p>
+                    ) : (
+                      <div className="topic-accuracy-list">
+                        {topicStats.map((stat) => {
+                          const tier = accuracyTier(stat.accuracy);
+                          return (
+                            <div className="topic-accuracy-row" key={stat.topicId}>
+                              <div className="topic-accuracy-meta">
+                                <span className="topic-accuracy-name">{stat.topicName}</span>
+                                <span className="topic-accuracy-nums">
+                                  {stat.attempted > 0
+                                    ? `${stat.correct}/${stat.attempted} (${Math.round(stat.accuracy)}%)`
+                                    : "0 answered"}
+                                  <span className={`tier-pill ${tier}`}>
+                                    {tier === "unseen"
+                                      ? "Unseen"
+                                      : tier === "weak"
+                                        ? "Weak"
+                                        : tier === "developing"
+                                          ? "Developing"
+                                          : "Strong"}
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="accuracy-bar-track">
+                                <div
+                                  className={`accuracy-bar-fill ${tier}`}
+                                  style={{
+                                    width: `${stat.accuracy === null ? 0 : Math.min(100, Math.round(stat.accuracy))}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </article>
+
+                  <article className="analytics-card">
+                    <div className="analytics-card-head">
+                      <div>
+                        <h3>All test sessions ({sessions.length})</h3>
+                        <p>Chronological record of mock tests started and submitted.</p>
+                      </div>
+                    </div>
+                    {sessions.length === 0 ? (
+                      <p className="analytics-empty">
+                        You haven't taken any mock tests yet.
+                      </p>
+                    ) : (
+                      <div className="session-history-list">
+                        {sessions.map((session) => (
+                          <div className="session-history-row" key={session.sessionId}>
+                            <div className="session-history-main">
+                              <strong>
+                                #{session.sessionId} ·{" "}
+                                {session.topics && session.topics.length > 0
+                                  ? session.topics.join(", ")
+                                  : "Mock Test"}
+                              </strong>
+                              <span>{formatSessionDate(session.startedAt)}</span>
+                            </div>
+                            <div className="session-history-score">
+                              {session.status === "FINISHED" ? (
+                                <>
+                                  <strong>
+                                    {session.score}/{session.totalQuestions}
+                                  </strong>
+                                  <span className={`tier-pill ${accuracyTier(session.accuracy)}`}>
+                                    {Math.round(session.accuracy ?? 0)}%
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="tier-pill unseen">Active</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                </div>
+              )}
             </section>
           )}
 

@@ -1696,3 +1696,184 @@ textarea:focus-visible {
     font-size: 14px;
   }
 }
+
+/* ── Adaptive analytics & session history (Phase 3) ─────────────────────── */
+.analytics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 36px;
+}
+
+.analytics-card {
+  background: white;
+  border: 1px solid #e5e9f2;
+  border-radius: 14px;
+  padding: 20px 22px;
+}
+
+.analytics-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.analytics-card-head h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  color: #202b42;
+}
+
+.analytics-card-head p {
+  margin: 0;
+  font-size: 11px;
+  color: #7a8599;
+}
+
+.analytics-empty {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: #8b94a6;
+}
+
+.topic-accuracy-list {
+  display: grid;
+  gap: 13px;
+}
+
+.topic-accuracy-row {
+  display: grid;
+  gap: 6px;
+}
+
+.topic-accuracy-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.topic-accuracy-name {
+  font-weight: 600;
+  color: #263149;
+}
+
+.topic-accuracy-nums {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #5c667d;
+  font-size: 11px;
+}
+
+.accuracy-bar-track {
+  height: 7px;
+  background: #edf0f7;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.accuracy-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 250ms ease;
+}
+
+.accuracy-bar-fill.weak {
+  background: #ef4444;
+}
+
+.accuracy-bar-fill.developing {
+  background: #f59e0b;
+}
+
+.accuracy-bar-fill.strong {
+  background: #22c55e;
+}
+
+.accuracy-bar-fill.unseen {
+  background: #cbd5e1;
+}
+
+.tier-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.tier-pill.weak {
+  color: #b91c1c;
+  background: #fde8e8;
+}
+
+.tier-pill.developing {
+  color: #92400e;
+  background: #fef3c7;
+}
+
+.tier-pill.strong {
+  color: #166534;
+  background: #dcfce7;
+}
+
+.tier-pill.unseen {
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.session-history-list {
+  display: grid;
+  gap: 10px;
+}
+
+.session-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #f8f9fc;
+  border: 1px solid #eceff6;
+  border-radius: 10px;
+}
+
+.session-history-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.session-history-main strong {
+  font-size: 12px;
+  color: #263149;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-history-main span {
+  font-size: 11px;
+  color: #7a8599;
+}
+
+.session-history-score {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #202b42;
+}
+
+@media (max-width: 960px) {
+  .analytics-grid {
+    grid-template-columns: 1fr;
+  }
+}
