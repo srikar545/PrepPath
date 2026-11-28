@@ -1,8 +1,10 @@
 package com.preppath.preppath.controller;
 
 import com.preppath.preppath.entity.Question;
+import com.preppath.preppath.exception.QuestionInUseException;
 import com.preppath.preppath.service.QuestionService;
 import jakarta.validation.Valid;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -92,7 +94,7 @@ public class QuestionController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteQuestion(
+    public ResponseEntity<?> deleteQuestion(
             @PathVariable Long topicId,
             @PathVariable Long id) {
 
@@ -103,6 +105,12 @@ public class QuestionController {
         try {
             questionService.delete(topicId, id);
             return ResponseEntity.noContent().build();
+        } catch (QuestionInUseException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", e.getMessage()));
+        } catch (DataIntegrityViolationException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "Cannot delete this question because it is referenced by existing attempts."));
         } catch (RuntimeException e) {
             return ResponseEntity.notFound().build();
         }

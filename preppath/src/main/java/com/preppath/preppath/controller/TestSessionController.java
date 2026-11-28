@@ -4,6 +4,9 @@ import com.preppath.preppath.dto.SessionResultResponse;
 import com.preppath.preppath.dto.SessionStartResponse;
 import com.preppath.preppath.dto.StartSessionRequest;
 import com.preppath.preppath.dto.SubmitSessionRequest;
+import com.preppath.preppath.exception.NoQuestionsException;
+import com.preppath.preppath.exception.SessionAlreadySubmittedException;
+import com.preppath.preppath.exception.SessionNotFoundException;
 import com.preppath.preppath.service.TestSessionService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,11 +40,11 @@ public class TestSessionController {
      * topicIds can be empty/null to include all topics.
      */
     @PostMapping("/start")
-    public ResponseEntity<?> startSession(@RequestBody StartSessionRequest req) {
+    public ResponseEntity<?> startSession(@RequestBody(required = false) StartSessionRequest req) {
         try {
             SessionStartResponse response = service.startSession(req);
             return ResponseEntity.status(HttpStatus.CREATED).body(response);
-        } catch (RuntimeException ex) {
+        } catch (NoQuestionsException ex) {
             return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
         }
     }
@@ -53,12 +56,18 @@ public class TestSessionController {
      */
     @PostMapping("/{id}/submit")
     public ResponseEntity<?> submitSession(@PathVariable Long id,
-                                           @RequestBody SubmitSessionRequest req) {
+                                           @RequestBody(required = false) SubmitSessionRequest req) {
+        if (id <= 0) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Session ID must be positive."));
+        }
+
         try {
             SessionResultResponse response = service.submitSession(id, req);
             return ResponseEntity.ok(response);
-        } catch (RuntimeException ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        } catch (SessionNotFoundException ex) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", ex.getMessage()));
+        } catch (SessionAlreadySubmittedException ex) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", ex.getMessage()));
         }
     }
 }

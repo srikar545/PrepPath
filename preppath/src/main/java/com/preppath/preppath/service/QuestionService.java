@@ -2,8 +2,11 @@ package com.preppath.preppath.service;
 
 import com.preppath.preppath.entity.Question;
 import com.preppath.preppath.entity.Topic;
+import com.preppath.preppath.exception.QuestionInUseException;
+import com.preppath.preppath.repository.AttemptRepository;
 import com.preppath.preppath.repository.QuestionRepository;
 import com.preppath.preppath.repository.TopicRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -14,11 +17,14 @@ public class QuestionService {
 
     private final QuestionRepository questionRepository;
     private final TopicRepository topicRepository;
+    private final AttemptRepository attemptRepository;
 
     public QuestionService(QuestionRepository questionRepository,
-                           TopicRepository topicRepository) {
+                           TopicRepository topicRepository,
+                           AttemptRepository attemptRepository) {
         this.questionRepository = questionRepository;
         this.topicRepository = topicRepository;
+        this.attemptRepository = attemptRepository;
     }
 
     public Question create(Long topicId, Question question) {
@@ -67,6 +73,21 @@ public class QuestionService {
                 .filter(q -> q.getTopic().getId().equals(topicId))
                 .orElseThrow(() -> new RuntimeException("Question not found"));
 
-        questionRepository.deleteById(questionId);
+        long attemptCount = attemptRepository.countByQuestionId(questionId);
+        if (attemptCount > 0) {
+            throw new QuestionInUseException(
+                    "Cannot delete this question: "
+                            + attemptCount
+                            + " test attempt(s) still reference it.");
+        }
+
+        try {
+            questionRepository.deleteById(questionId);
+        } catch (DataIntegrityViolationException ex) {
+            // Fallback in case a concurrent test session created an attempt after the count check.
+            throw new QuestionInUseException(
+                    "Cannot delete this question because test attempts still reference it.",
+                    ex);
+        }
     }
 }

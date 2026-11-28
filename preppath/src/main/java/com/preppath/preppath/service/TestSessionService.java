@@ -10,6 +10,9 @@ import com.preppath.preppath.entity.Attempt;
 import com.preppath.preppath.entity.Question;
 import com.preppath.preppath.entity.SessionStatus;
 import com.preppath.preppath.entity.TestSession;
+import com.preppath.preppath.exception.NoQuestionsException;
+import com.preppath.preppath.exception.SessionAlreadySubmittedException;
+import com.preppath.preppath.exception.SessionNotFoundException;
 import com.preppath.preppath.repository.AttemptRepository;
 import com.preppath.preppath.repository.QuestionRepository;
 import com.preppath.preppath.repository.TestSessionRepository;
@@ -20,9 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 @Service
 public class TestSessionService {
@@ -51,21 +54,24 @@ public class TestSessionService {
     @Transactional
     public SessionStartResponse startSession(StartSessionRequest req) {
 
+        List<Long> topicIds = (req != null) ? req.getTopicIds() : null;
+        Integer requestedCount = (req != null) ? req.getQuestionCount() : null;
+
         // Determine how many questions to serve.
-        int count = (req.getQuestionCount() != null && req.getQuestionCount() > 0)
-                ? req.getQuestionCount()
+        int count = (requestedCount != null && requestedCount > 0)
+                ? requestedCount
                 : defaultQuestionCount;
 
         // Build the question pool from the requested topics (or all topics if none given).
         List<Question> pool;
-        if (req.getTopicIds() == null || req.getTopicIds().isEmpty()) {
+        if (topicIds == null || topicIds.isEmpty()) {
             pool = questionRepo.findAll();
         } else {
-            pool = questionRepo.findByTopicIdIn(req.getTopicIds());
+            pool = questionRepo.findByTopicIdIn(topicIds);
         }
 
         if (pool.isEmpty()) {
-            throw new RuntimeException("No questions found for the selected topics.");
+            throw new NoQuestionsException("No questions found for the selected topics.");
         }
 
         // Shuffle and take the first `count` questions.
@@ -103,33 +109,45 @@ public class TestSessionService {
     public SessionResultResponse submitSession(Long sessionId, SubmitSessionRequest req) {
 
         TestSession session = sessionRepo.findById(sessionId)
-                .orElseThrow(() -> new RuntimeException("Session not found: " + sessionId));
+                .orElseThrow(() -> new SessionNotFoundException("Session not found: " + sessionId));
 
         if (session.getStatus() == SessionStatus.FINISHED) {
-            throw new RuntimeException("Session " + sessionId + " has already been submitted.");
+            throw new SessionAlreadySubmittedException("Session " + sessionId + " has already been submitted.");
         }
 
         // Load the pre-created attempt rows for this session.
         List<Attempt> attempts = attemptRepo.findBySessionId(sessionId);
 
-        // Build a lookup map: questionId -> Attempt for fast access.
-        Map<Long, Attempt> attemptByQuestionId = attempts.stream()
-                .collect(Collectors.toMap(a -> a.getQuestion().getId(), a -> a));
+        // Treat a null request or null answers list as an empty submission (all skipped).
+        List<SubmitSessionRequest.AnswerItem> answerItems =
+                (req != null && req.getAnswers() != null)
+                        ? req.getAnswers()
+                        : Collections.emptyList();
+
+        // Map questionId -> chosenOption from submitted answers for quick lookup.
+        Map<Long, String> submittedAnswers = new HashMap<>();
+        for (SubmitSessionRequest.AnswerItem item : answerItems) {
+            if (item == null || item.getQuestionId() == null) {
+                continue;
+            }
+            String chosen = item.getChosenOption();
+            // Treat blank strings the same as null (skipped).
+            if (chosen != null && chosen.isBlank()) {
+                chosen = null;
+            }
+            submittedAnswers.put(item.getQuestionId(), chosen);
+        }
 
         int correct = 0;
         List<AttemptResult> results = new ArrayList<>();
 
-        for (SubmitSessionRequest.AnswerItem item : req.getAnswers()) {
-            Attempt attempt = attemptByQuestionId.get(item.getQuestionId());
-            if (attempt == null) {
-                // The question wasn't part of this session – skip silently.
-                continue;
-            }
-
+        // Iterate over every attempt in the session so omitted questions are recorded
+        // as skipped (chosenOption = null, correct = false) and still included in review.
+        for (Attempt attempt : attempts) {
             Question q = attempt.getQuestion();
-            String chosen = item.getChosenOption(); // may be null (skipped)
+            String chosen = submittedAnswers.get(q.getId()); // null if omitted or skipped
 
-            // A skipped question is not correct.
+            // A skipped question is never marked correct.
             boolean isCorrect = chosen != null && chosen.equals(q.getCorrectOption());
 
             attempt.setChosenOption(chosen);

@@ -319,11 +319,14 @@ function App() {
         `${questionsApi(selectedTopic.id)}/${question.id}`,
         { method: "DELETE" }
       );
-      if (!response.ok) throw new Error(`API returned ${response.status}`);
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || `API returned ${response.status}`);
+      }
       setQuestions((current) => current.filter((q) => q.id !== question.id));
       if (editingQuestion?.id === question.id) resetQuestionForm();
-    } catch {
-      setError("Unable to delete this question. Please try again.");
+    } catch (ex) {
+      setError(ex.message || "Unable to delete this question. Please try again.");
     } finally {
       setDeletingQuestionId(null);
     }
